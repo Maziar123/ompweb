@@ -381,6 +381,16 @@ The table is static imports, not a runtime glob, so `bun build --compile` (`scri
   so a reload reattaching seconds later does not 409. Both are fed by
   `resetIdleTimer()`, the single activity choke point for `send()` and every
   child frame: adding a new call path must route activity through it.
+- A `get_state` that times out recycles the child only when the child has emitted no frame
+  since the streak began and the silence outlasts any live event loop (`STATUS_WEDGE_IDLE_MS`,
+  120 s; `STATUS_WEDGE_BUSY_MS`, 600 s, while the wrapper still believes a turn runs). A live
+  child answers a status read in milliseconds even on a 25 MB session, so a sustained streak
+  with no frames is a wedge, and it is recycled exactly as the prompt-ack timeout path does.
+  A timeout caused by a quiet host link is excluded (`linkLostDuring`): that child runs on
+  there. Without this the outbox never starts the session again — its dispatch preflight is
+  a `get_state`, and a child that never answers leaves every held message waiting forever.
+  The outbox therefore treats a `session_unresponsive` refusal that arrived before the write
+  as transient, like `session_state_timeout`, so the queue drains onto the fresh child.
 
 ### Auto-resume after a restart (`lib/session-resume.ts`)
 - **v7 hosts:** `lib/hosts/host-resume.ts` records unsettled sessions and launch
